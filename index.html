@@ -73,7 +73,7 @@ function validateBank(input){
  }
  return puzzles;
 }
-const GAS_ENDPOINT = ""; // Set to the deployed GAS Web App /exec URL, not /dev.
+const GAS_ENDPOINT = "https://script.google.com/macros/s/AKfycbzOmiAK0G9hk2OqEDZb3mljCQ0YJT315rRTe5AXi96s-AZHwMYTODPXZsaWS__CPk-Y/exec"; // Set to the deployed GAS Web App /exec URL, not /dev.
 async function api(path,method="GET",body=null){
  if(!GAS_ENDPOINT)throw Error("尚未連結共用題庫，請由老師完成 GAS 部署。");
  const action=path==="/api/puzzle-bank"?"bank":path==="/api/puzzle-admin"?(method==="PUT"?"save":"admin"):path==="/api/puzzle-unlock"?"unlock":path==="/api/puzzle-question"?"question":"";
