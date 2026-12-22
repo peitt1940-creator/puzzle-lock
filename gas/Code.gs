@@ -21,10 +21,18 @@ function setup() {
       props.setProperty('AUTHOR_CODE',newCode);
       console.log('作者通行碼：'+newCode);
     } else console.log('作者通行碼已設定。如需查看或修改，請前往專案設定 → 指令碼屬性。');
-    console.log('題庫初始化完成。資料夾及檔案保持私人，不需要對外分享。');
+    const bank=readBank_(), folder=imagesFolder_();
+    let changed=false;
+    for(const p of bank.puzzles) {
+      for(const k of ['questionImage','successImage']) {
+        if(typeof p[k]==='string' && p[k]) {p[k]=storeImage_(p[k],folder);changed=true;}
+      }
+    }
+    if(changed){bank.revision++;writeBank_(bank);}
+    console.log('題庫初始化完成，圖片資料夾：'+folder.getName()+'。保持私人，不需要對外分享。');
   } finally { lock.releaseLock(); }
 }
-function doGet() { return output_({ok:true,service:'puzzle-lock',version:1}); }
+function doGet() { return output_({ok:true,service:'puzzle-lock',version:2}); }
 function output_(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -46,17 +54,17 @@ function handle_(data) {
   if (action === 'save') return save_(data);
   if (action === 'admin') {
     requireAuthor_(data.code);
-    return Object.assign({ok:true},readBank_());
+    return Object.assign({ok:true},hydrateBank_(readBank_()));
   }
   const bank = readBank_();
   if (action === 'bank') return {ok:true,revision:bank.revision,puzzles:bank.puzzles.map(publicMeta_)};
   if (action === 'question' || action === 'unlock') {
     const p = bank.puzzles.find(x=>x.id===data.id);
     if (!p) throw new Error('這道題目已更新，請回到關主畫面重新選題。');
-    if (action === 'question') return Object.assign({ok:true,question:p.question,questionImage:p.questionImage},publicMeta_(p));
+    if (action === 'question') return Object.assign({ok:true,question:p.question,questionImage:readImage_(p.questionImage)},publicMeta_(p));
     const answer = typeof data.answer==='string' && data.answer.length<=100 ? data.answer : '';
     const correct = !!answer.trim() && equal_(normalize_(answer),normalize_(p.password));
-    return correct?{ok:true,correct:true,title:p.title,reward:p.reward,successImage:p.successImage}:{ok:true,correct:false};
+    return correct?{ok:true,correct:true,title:p.title,reward:p.reward,successImage:readImage_(p.successImage)}:{ok:true,correct:false};
   }
   throw new Error('不支援的操作。');
 }
@@ -83,10 +91,53 @@ function requireAuthor_(code) {
   if(!expected) throw new Error('作者通行碼尚未設定。');
   if(!equal_(code,expected)) throw new Error('作者通行碼不正確。');
 }
+// Only the server may create/read Drive references. Clients always send/receive data URLs.
 function image_(v) {
   if(!v) return '';
   if(typeof v!=='string'||v.length>2800000||!/^data:image\/(?:jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(v)) throw new Error('圖片格式錯誤或單張圖片過大。');
   return v;
+}
+function imagesFolder_() {
+  const props=PropertiesService.getScriptProperties();
+  const current=props.getProperty('IMAGE_FOLDER_ID');
+  if(current) return DriveApp.getFolderById(current);
+  const parents=DriveApp.getFileById(props.getProperty('BANK_FILE_ID')).getParents();
+  if(!parents.hasNext()) throw new Error('找不到題庫資料夾。');
+  const parent=parents.next();
+  const found=parent.getFoldersByName('圖片');
+  const folder=found.hasNext()?found.next():parent.createFolder('圖片');
+  props.setProperty('IMAGE_FOLDER_ID',folder.getId());
+  return folder;
+}
+function storeImage_(data,folder) {
+  if(!data) return '';
+  image_(data);
+  const match=data.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);
+  const type=match[1], bytes=Utilities.base64Decode(match[2]), b=bytes.map(x=>(x+256)%256);
+  const valid=type==='jpeg'?b[0]===255&&b[1]===216:
+    type==='png'?[137,80,78,71,13,10,26,10].every((x,i)=>b[i]===x):
+    b[0]===82&&b[1]===73&&b[2]===70&&b[3]===70&&b[8]===87&&b[9]===69&&b[10]===66&&b[11]===80;
+  if(!valid) throw new Error('圖片檔案格式不符，請重新上傳。');
+  const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes).map(x=>((x+256)%256).toString(16).padStart(2,'0')).join('');
+  const filename=hash+'.'+(type==='jpeg'?'jpg':type);
+  const files=folder.getFilesByName(filename);
+  const file=files.hasNext()?files.next():folder.createFile(Utilities.newBlob(bytes,'image/'+type,filename));
+  return {fileId:file.getId(),mime:'image/'+type,hash};
+}
+function readImage_(value) {
+  if(!value) return '';
+  if(typeof value==='string') return image_(value); // Compatibility with older banks.
+  if(typeof value.fileId!=='string'||!/^image\/(jpeg|png|webp)$/.test(value.mime)||typeof value.hash!=='string') throw new Error('圖片索引無效。');
+  const file=DriveApp.getFileById(value.fileId);
+  return 'data:'+value.mime+';base64,'+Utilities.base64Encode(file.getBlob().getBytes());
+}
+function hydrateBank_(bank) {
+  return {revision:bank.revision,puzzles:bank.puzzles.map(p=>Object.assign({},p,{questionImage:readImage_(p.questionImage),successImage:readImage_(p.successImage)}))};
+}
+function writeBank_(bank) {
+  const json=JSON.stringify(bank);
+  if(Utilities.newBlob(json).getBytes().length>MAX_BYTES_) throw new Error('題庫資料總量太大。');
+  DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('BANK_FILE_ID')).setContent(json);
 }
 function validate_(puzzles) {
   if(!Array.isArray(puzzles)||puzzles.length>100) throw new Error('最多可設定 100 道題目。');
@@ -107,11 +158,11 @@ function save_(data) {
   try {
     const bank=readBank_();
     if(data.revision!==bank.revision) throw new Error('另一位作者已更新題庫，請重新進入作者工作室再修改。');
-    const updated={revision:bank.revision+1,puzzles};
-    const json=JSON.stringify(updated);
-    if(Utilities.newBlob(json).getBytes().length>MAX_BYTES_) throw new Error('題庫圖片總量太大。請縮小圖片或減少題目後再試。');
-    const file=DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('BANK_FILE_ID'));
-    file.setContent(json);
-    return Object.assign({ok:true},updated);
+    const folder=imagesFolder_();
+    const stored=puzzles.map(p=>Object.assign({},p,{questionImage:storeImage_(p.questionImage,folder),successImage:storeImage_(p.successImage,folder)}));
+    const updated={revision:bank.revision+1,puzzles:stored};
+    writeBank_(updated);
+    // Client API remains compatible with existing editor and backup files.
+    return {ok:true,revision:updated.revision,puzzles};
   } finally { lock.releaseLock(); }
 }
