@@ -178,11 +178,11 @@ function renderMatches(){const list=$("matchList");const matches=matching();
  if(list.dataset.key!==key||!list.querySelector(".wheel-wrap")){spinning=false;spinToken++;if(chosenId&&!matches.some(p=>p.id===chosenId))chosenId=null;buildWheel(list,matches);list.dataset.key=key;if(chosenId){const i=matches.findIndex(p=>p.id===chosenId),step=360/matches.length;wheelRot=360-(i*step+step/2);list.querySelector(".wheel-svg").style.transform="rotate("+wheelRot+"deg)"}}
  const picked=matches.find(p=>p.id===chosenId),res=$("wheelResult");
  res.className="wheel-result"+(picked?"":" waiting");res.textContent=spinning?"轉盤轉動中……":picked?"抽到：「"+picked.title+"」":"按下「轉動抽籤」，決定要挑戰哪一題";
- $("spinBtn").textContent=picked?"🎲 再抽一次":"🎲 轉動抽籤";$("spinBtn").disabled=spinning;
+ $("spinBtn").textContent="🎲 轉動抽籤";$("spinBtn").hidden=!!picked;$("spinBtn").disabled=spinning;
  $("startPlay").disabled=!picked||spinning;
 }
 function spin(){
- if(spinning||busy)return;const matches=matching();if(!matches.length)return;
+ if(spinning||busy||chosenId)return;/* 抽一次就定案，不能再抽 */const matches=matching();if(!matches.length)return;
  const n=matches.length,step=360/n,i=Math.min(n-1,Math.floor(Math.random()*n)),jitter=(Math.random()-.5)*step*.6,cur=((wheelRot%360)+360)%360;
  let delta=(360-(i*step+step/2+jitter)-cur)%360;if(delta<0)delta+=360;wheelRot+=360*5+delta;
  const svg=$("matchList").querySelector(".wheel-svg"),token=++spinToken;spinning=true;chosenId=null;renderMatches();
