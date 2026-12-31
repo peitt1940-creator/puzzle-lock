@@ -182,17 +182,19 @@ function spin(){
 }
 async function play(){
  if(busy)return;const p=matching().find(x=>x.id===chosenId);if(!p)return;
- busy=true;$("startPlay").disabled=true;$("matchHint").textContent="正在載入題目…";
+ busy=true;$("startPlay").disabled=true;
+ // 一按「進入題目」就先出現上鎖寶箱，同時向後台讀題；至少停 2 秒，題目讀好才換畫面。
+ const token={};activePuzzle=token;$("introStage").querySelector("h2").textContent="寶箱鎖住了！";$("introTitle").textContent=p.title;resetChest("introChest","waiting");$("introStage").hidden=false;$("playStage").hidden=true;show("player");
+ const wait=new Promise(r=>setTimeout(r,INTRO_MS));
  try{
-  const q=await api("/api/puzzle-question","POST",{id:p.id});
-  if(screen!=="setup")return;activePuzzle={...p,...q};
+  const q=await api("/api/puzzle-question","POST",{id:p.id});await wait;
+  if(screen!=="player"||activePuzzle!==token)return;activePuzzle={...p,...q};
   $("playTitle").textContent=q.title;$("playMeta").textContent=countName(chosenCount);
   $("playQuestion").textContent=q.question;$("playQuestion").hidden=!q.question;$("playImage").hidden=!q.questionImage;if(q.questionImage)$("playImage").src=q.questionImage;else $("playImage").removeAttribute("src");
   $("noQuestion").hidden=!!(q.question||q.questionImage);const numeric=q.numeric;$("keypad").hidden=!numeric;$("answer").inputMode=numeric?"none":"text";$("inputHint").textContent=numeric?"點選數字，輸入正確密碼。":"輸入文字或數字，再按確認解鎖。";
   $("answer").value="";$("lockFeedback").textContent="";$("lockFeedback").classList.remove("good");$("verify").disabled=false;resetChest("lockChest");
-  $("introTitle").textContent=q.title;resetChest("introChest","waiting");$("introStage").hidden=false;$("playStage").hidden=true;show("player");
-  const ap=activePuzzle;setTimeout(()=>{if(screen!=="player"||activePuzzle!==ap)return;$("introStage").hidden=true;$("playStage").hidden=false;resetChest("introChest");window.scrollTo(0,0)},INTRO_MS);
- }catch(e){$("matchHint").textContent=e.message;$("startPlay").disabled=false}finally{busy=false}
+  $("introStage").hidden=true;$("playStage").hidden=false;resetChest("introChest");window.scrollTo(0,0);
+ }catch(e){if(screen==="player"&&activePuzzle===token){activePuzzle=null;resetChest("introChest");$("introStage").querySelector("h2").textContent="題目載入失敗";$("introTitle").textContent=e.message+" 請按「關主返回」再試一次。"}}finally{busy=false}
 }
 async function verify(){if(!activePuzzle||busy||$("playStage").hidden)return;const answer=$("answer").value;if(!answer.trim()){$("lockFeedback").textContent="請先輸入密碼。";return}busy=true;$("verify").disabled=true;const p=activePuzzle;let opening=false;try{const v=await api("/api/puzzle-unlock","POST",{id:p.id,answer});if(screen!=="player"||activePuzzle!==p)return;
  if(v.correct){opening=true;$("successTitle").textContent=v.title;$("successText").textContent=v.reward||"恭喜完成這個挑戰！";$("successImage").hidden=!v.successImage;if(v.successImage)$("successImage").src=v.successImage;else $("successImage").removeAttribute("src");
@@ -214,7 +216,7 @@ async function init(){
  $("importBtn").onclick=()=>$("importFile").click();
  $("importFile").onchange=async()=>{const f=$("importFile").files[0];$("importFile").value="";if(!f)return;try{if(f.size>100*1024*1024)throw Error("備份檔過大。");const v=JSON.parse(await f.text()),puzzles=validateBank(v);if(await modal({title:"匯入題庫",text:"將以備份中的 "+puzzles.length+" 道題目取代目前題庫，未儲存的修改也會被取代。",ok:"取代題庫"})!==null&&await persist({...state,puzzles})){edit(state.puzzles[0]?.id||null);showStatus("題庫已匯入。")}}catch(e){showStatus("匯入失敗："+e.message,true)}};
  $("resetChoices").onclick=()=>{chosenCount=chosenId=null;renderChoices();renderMatches()};
- $("refreshBank").onclick=refreshSetup;$("startPlay").onclick=async()=>{const id=chosenId;await refreshSetup();if(chosenId===id&&matching().some(p=>p.id===id))play()};$("verify").onclick=verify;$("answerForm").onsubmit=e=>{e.preventDefault();verify()};
+ $("refreshBank").onclick=refreshSetup;$("startPlay").onclick=()=>play();$("verify").onclick=verify;$("answerForm").onsubmit=e=>{e.preventDefault();verify()};
  $("answer").oninput=()=>{$("lockFeedback").textContent="";$("lockFeedback").classList.remove("good")};
  for(const k of ["1","2","3","4","5","6","7","8","9","清除","0","⌫"]){const b=document.createElement("button");b.className="key"+(k==="清除"||k==="⌫"?" ctrl":"");b.type="button";b.textContent=k;if(k==="⌫")b.setAttribute("aria-label","刪除最後一碼");b.onclick=()=>{const a=$("answer");if(k==="清除")a.value="";else if(k==="⌫")a.value=a.value.slice(0,-1);else if(a.value.length<100)a.value+=k;$("lockFeedback").textContent=""};$("keypad").append(b)}
  $("finishPlay").onclick=()=>{activePuzzle=null;busy=false;chosenCount=chosenId=null;show("setup")};
