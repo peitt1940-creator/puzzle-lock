@@ -32,7 +32,7 @@ function setup() {
     console.log('題庫初始化完成，圖片資料夾：'+folder.getName()+'。保持私人，不需要對外分享。');
   } finally { lock.releaseLock(); }
 }
-function doGet() { return output_({ok:true,service:'puzzle-lock',version:2}); }
+function doGet() { return output_({ok:true,service:'puzzle-lock',version:3}); }
 function output_(data) {
   return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -52,6 +52,8 @@ function handle_(data) {
   if (!data || typeof data.action !== 'string') throw new Error('操作無效。');
   const action = data.action;
   if (action === 'save') return save_(data);
+  if (action === 'savePuzzle') return savePuzzle_(data);
+  if (action === 'deletePuzzle') return deletePuzzle_(data);
   if (action === 'admin') {
     requireAuthor_(data.code);
     return Object.assign({ok:true},hydrateBank_(readBank_()));
@@ -159,10 +161,58 @@ function save_(data) {
     const bank=readBank_();
     if(data.revision!==bank.revision) throw new Error('另一位作者已更新題庫，請重新進入作者工作室再修改。');
     const folder=imagesFolder_();
-    const stored=puzzles.map(p=>Object.assign({},p,{questionImage:storeImage_(p.questionImage,folder),successImage:storeImage_(p.successImage,folder)}));
+    const oldV={};bank.puzzles.forEach(p=>{oldV[p.id]=Number(p.v)||0});
+    const stored=puzzles.map(p=>Object.assign({},p,{v:(oldV[p.id]||0)+1,questionImage:storeImage_(p.questionImage,folder),successImage:storeImage_(p.successImage,folder)}));
     const updated={revision:bank.revision+1,puzzles:stored};
     writeBank_(updated);
     // Client API remains compatible with existing editor and backup files.
     return {ok:true,revision:updated.revision,puzzles};
+  } finally { lock.releaseLock(); }
+}
+
+/**
+ * v3：逐題儲存。兩位作者改不同題目時都能存；改到同一題時，後存的人會被擋下，
+ * 不會蓋掉前一位的修改。每題有自己的版本號 v，baseV 是作者打開這題時看到的版本號。
+ */
+function baseVersion_(v) {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error('題目版本資訊不正確，請重新進入作者工作室。');
+  return n;
+}
+function savePuzzle_(data) {
+  requireAuthor_(data.code);
+  const p = validate_([data.puzzle])[0];
+  const baseV = baseVersion_(data.baseV);
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const bank = readBank_();
+    const index = bank.puzzles.findIndex(x => x.id === p.id);
+    const current = index < 0 ? null : bank.puzzles[index];
+    if (current && (Number(current.v) || 0) !== baseV) throw new Error('這一題剛被另一位作者改過，你的修改沒有存進去。請按「載入最新題庫」看對方改了什麼，再重新修改。');
+    if (!current && baseV !== null) throw new Error('這一題已被另一位作者刪除，你的修改沒有存進去。請按「載入最新題庫」。');
+    if (!current && bank.puzzles.length >= 100) throw new Error('最多可設定 100 道題目。');
+    const folder = imagesFolder_();
+    const stored = Object.assign({}, p, {v: (current ? (Number(current.v) || 0) : 0) + 1, questionImage: storeImage_(p.questionImage, folder), successImage: storeImage_(p.successImage, folder)});
+    if (current) bank.puzzles[index] = stored; else bank.puzzles.push(stored);
+    bank.revision++;
+    writeBank_(bank);
+    return Object.assign({ok:true, savedId:p.id}, hydrateBank_(bank));
+  } finally { lock.releaseLock(); }
+}
+function deletePuzzle_(data) {
+  requireAuthor_(data.code);
+  if (typeof data.id !== 'string' || !data.id) throw new Error('題目識別碼無效。');
+  const baseV = baseVersion_(data.baseV);
+  const lock = LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const bank = readBank_();
+    const index = bank.puzzles.findIndex(x => x.id === data.id);
+    if (index < 0) throw new Error('這一題已被另一位作者刪除。請按「載入最新題庫」。');
+    if ((Number(bank.puzzles[index].v) || 0) !== baseV) throw new Error('這一題剛被另一位作者改過，沒有刪除。請按「載入最新題庫」再確認。');
+    bank.puzzles.splice(index, 1);
+    bank.revision++;
+    writeBank_(bank);
+    return Object.assign({ok:true}, hydrateBank_(bank));
   } finally { lock.releaseLock(); }
 }

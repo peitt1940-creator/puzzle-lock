@@ -40,8 +40,8 @@
 </form>
 </div>
 </div>
-<div class="backupbar"><button class="btn btn-muted" id="exportBtn">匯出題庫備份</button><button class="btn btn-muted" id="importBtn">匯入題庫備份</button><input type="file" id="importFile" accept=".json,application/json" hidden></div>
-<div class="notice" id="storageNote">題庫儲存於共用網站，其他裝置重新整理後即可讀取最新設定。匯出備份含密碼與圖片，請由作者妥善保存。</div>
+<div class="backupbar"><button class="btn btn-muted" id="reloadAuthor">載入最新題庫</button><button class="btn btn-muted" id="exportBtn">匯出題庫備份</button><button class="btn btn-muted" id="importBtn">匯入題庫備份</button><input type="file" id="importFile" accept=".json,application/json" hidden></div>
+<div class="notice" id="storageNote">題庫儲存於共用網站。兩位作者可以同時編輯不同題目，各自按「儲存題目」即可；如果剛好改到同一題，後存的人會收到提醒，不會蓋掉對方的內容。按「載入最新題庫」可看到其他作者剛存的題目。匯出備份含密碼與圖片，請由作者妥善保存。</div>
 </section>
 <section class="screen wrap" id="setup">
 <div class="heading"><h1>準備闖關</h1><p>關主先選擇挑戰方式，再開始體驗。</p></div>
@@ -98,7 +98,7 @@ function validateBank(input){
 const GAS_ENDPOINT = "https://script.google.com/macros/s/AKfycbzOmiAK0G9hk2OqEDZb3mljCQ0YJT315rRTe5AXi96s-AZHwMYTODPXZsaWS__CPk-Y/exec"; // Set to the deployed GAS Web App /exec URL, not /dev.
 async function api(path,method="GET",body=null){
  if(!GAS_ENDPOINT)throw Error("尚未連結共用題庫，請由老師完成 GAS 部署。");
- const action=path==="/api/puzzle-bank"?"bank":path==="/api/puzzle-admin"?(method==="PUT"?"save":"admin"):path==="/api/puzzle-unlock"?"unlock":path==="/api/puzzle-question"?"question":"";
+ const action=path==="/api/puzzle-bank"?"bank":path==="/api/puzzle-admin"?(method==="PUT"?"save":"admin"):path==="/api/puzzle-unlock"?"unlock":path==="/api/puzzle-question"?"question":path==="/api/puzzle-save-one"?"savePuzzle":path==="/api/puzzle-delete-one"?"deletePuzzle":"";
  if(!action)throw Error("不支援的操作。");
  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),45000);
  try{
@@ -112,6 +112,15 @@ async function load(){
   const target=screen;try{const v=await api("/api/puzzle-bank");if(screen===target&&screen!=="author"){state=v;return true}return false}
   catch(e){if(screen!=="author"){state={puzzles:[],revision:0};$("matchHint").textContent=e.message;$("startPlay").disabled=true;}return false}
 }
+// 逐題儲存（後端 v3）。後端還沒更新時會回「不支援的操作」，這時自動改用舊的整個題庫儲存。
+let onePuzzleApi=true,draftBaseV=null;
+async function persistOne(action,body,fallbackNext){if(busy)return false;
+ if(onePuzzleApi){busy=true;$("savePuzzle").disabled=true;let unsupported=false;try{state=await api(action,"POST",{code:authorCode,...body});return true}
+  catch(e){if(e.message==="不支援的操作。"){onePuzzleApi=false;unsupported=true}else{showStatus(e.message,true);return false}}
+  finally{busy=false;$("savePuzzle").disabled=false}
+  if(!unsupported)return false}
+ return persist(fallbackNext)}
+async function reloadAuthorBank(){if(busy||!authorCode)return;if(!(await discardOK()))return;busy=true;try{const v=await api("/api/puzzle-admin","POST",{code:authorCode});state=v;const keep=state.puzzles.some(p=>p.id===selectedId)?selectedId:state.puzzles[0]?.id||null;edit(keep);showStatus("已載入最新題庫（共 "+state.puzzles.length+" 題）。")}catch(e){showStatus(e.message,true)}finally{busy=false}}
 async function persist(next){if(busy)return false;busy=true;$("savePuzzle").disabled=true;try{
   state=await api("/api/puzzle-admin","PUT",{code:authorCode,revision:state.revision,puzzles:next.puzzles});return true
 }catch(e){showStatus(e.message,true);return false}finally{busy=false;$("savePuzzle").disabled=false}}
@@ -126,7 +135,7 @@ async function discardOK(){if(!dirty)return true;return (await modal({title:"尚
 async function fromAuthor(s){if(await discardOK()){if(dirty)edit(selectedId);show(s)}}
 function renderList(){let list=$("puzzleList");list.replaceChildren();if(!state.puzzles.length){let e=document.createElement("div");e.className="empty";e.textContent="還沒有題目";list.append(e)}for(const p of state.puzzles){let b=document.createElement("button");b.type="button";b.className="puzzle-item"+(p.id===selectedId?" active":"");let t=document.createElement("div");t.className="puzzle-title";t.textContent=p.title;let m=document.createElement("div");m.className="puzzle-meta";m.textContent=countName(p.count);b.append(t,m);b.onclick=async()=>{if(p.id===selectedId)return;if(await discardOK())edit(p.id)};list.append(b)}}
 function setupSelect(id,options,formatter){const e=$(id);e.replaceChildren();for(let v of options){let o=document.createElement("option");o.value=String(v);o.textContent=formatter(v);e.append(o)}}
-function edit(id){const p=state.puzzles.find(x=>x.id===id);selectedId=p?.id||null;draft=p?{...p,count:modeOf(p.count)}:EMPTY();dirty=false;redrawDraft();renderList();showStatus("")}
+function edit(id){const p=state.puzzles.find(x=>x.id===id);selectedId=p?.id||null;draft=p?{...p,count:modeOf(p.count)}:EMPTY();draftBaseV=p?(Number(p.v)||0):null;dirty=false;redrawDraft();renderList();showStatus("")}
 function redrawDraft(){for(const k of ["title","password","count","question","reward"])$(k).value=draft[k];showImage("question",draft.questionImage);showImage("success",draft.successImage);$("deletePuzzle").disabled=!selectedId;$("cancelEdit").disabled=!dirty}
 function showImage(type,data){const el=$(type+"Preview"), ph=$(type+"Placeholder");el.hidden=!data;ph.hidden=!!data;if(data)el.src=data;else el.removeAttribute("src")}
 function changeDraft(){for(const k of ["title","password","count","question","reward"])draft[k]=$(k).value;dirty=true;$("cancelEdit").disabled=false;showStatus("尚未儲存")}
@@ -209,11 +218,11 @@ async function init(){
  for(const k of ["title","password","count","question","reward"])$(k).addEventListener("input",changeDraft);
  $("newPuzzle").onclick=async()=>{if(await discardOK())edit(null)};
  $("cancelEdit").onclick=()=>edit(selectedId);
- $("editForm").onsubmit=async(e)=>{e.preventDefault();changeDraft();try{const next=validateBank({puzzles:[draft]})[0];const items=state.puzzles.filter(p=>p.id!==next.id);let oldIndex=state.puzzles.findIndex(p=>p.id===next.id);if(oldIndex<0)items.push(next);else items.splice(oldIndex,0,next);if(await persist({...state,puzzles:items})){edit(next.id);showStatus("題目已儲存，其他裝置可立即更新題庫。")}}catch(e){showStatus(e.message,true)}};
- $("deletePuzzle").onclick=async()=>{if(!selectedId)return;if(await modal({title:"刪除此題？",text:"刪除後將不再顯示於題庫。",ok:"刪除"})!==null){if(await persist({...state,puzzles:state.puzzles.filter(p=>p.id!==selectedId)}))edit(state.puzzles[0]?.id||null)}};
+ $("editForm").onsubmit=async(e)=>{e.preventDefault();changeDraft();try{const next=validateBank({puzzles:[draft]})[0];const items=state.puzzles.filter(p=>p.id!==next.id);let oldIndex=state.puzzles.findIndex(p=>p.id===next.id);if(oldIndex<0)items.push(next);else items.splice(oldIndex,0,next);if(await persistOne("/api/puzzle-save-one",{puzzle:next,baseV:draftBaseV},{...state,puzzles:items})){edit(next.id);showStatus("題目已儲存，其他裝置可立即更新題庫。"+(onePuzzleApi?"題庫清單也已更新成最新內容。":""))}}catch(e){showStatus(e.message,true)}};
+ $("deletePuzzle").onclick=async()=>{if(!selectedId)return;if(await modal({title:"刪除此題？",text:"刪除後將不再顯示於題庫。",ok:"刪除"})!==null){if(await persistOne("/api/puzzle-delete-one",{id:selectedId,baseV:draftBaseV},{...state,puzzles:state.puzzles.filter(p=>p.id!==selectedId)}))edit(state.puzzles[0]?.id||null)}};
  for(const k of ["questionImage","successImage"]){const f=k==="questionImage"?$("questionFile"):$("successFile");document.querySelector('[data-pick="'+k+'"]').onclick=()=>f.click();document.querySelector('[data-clear="'+k+'"]').onclick=()=>{draft[k]="";dirty=true;showImage(k==="questionImage"?"question":"success","");$("cancelEdit").disabled=false;showStatus("尚未儲存")};f.onchange=()=>{pickImage(k,f.files[0]);f.value=""}}
  $("exportBtn").onclick=async()=>{try{const puzzles=await Promise.all(state.puzzles.map(async p=>{const out={...p};for(const k of ["questionImage","successImage"]){if(out[k]&&out[k].startsWith("/api/")){const response=await fetch(out[k]);if(!response.ok)throw Error("無法下載圖片");const blob=await response.blob();out[k]=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(blob)})}}return out}));const blob=new Blob([JSON.stringify({format:"puzzle-lock",version:1,puzzles},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="解謎密碼鎖_題庫備份.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);showStatus("題庫備份已匯出。")}catch(e){showStatus("匯出失敗："+e.message,true)}};
- $("importBtn").onclick=()=>$("importFile").click();
+ $("importBtn").onclick=()=>$("importFile").click();$("reloadAuthor").onclick=reloadAuthorBank;
  $("importFile").onchange=async()=>{const f=$("importFile").files[0];$("importFile").value="";if(!f)return;try{if(f.size>100*1024*1024)throw Error("備份檔過大。");const v=JSON.parse(await f.text()),puzzles=validateBank(v);if(await modal({title:"匯入題庫",text:"將以備份中的 "+puzzles.length+" 道題目取代目前題庫，未儲存的修改也會被取代。",ok:"取代題庫"})!==null&&await persist({...state,puzzles})){edit(state.puzzles[0]?.id||null);showStatus("題庫已匯入。")}}catch(e){showStatus("匯入失敗："+e.message,true)}};
  $("resetChoices").onclick=()=>{chosenCount=chosenId=null;renderChoices();renderMatches()};
  $("refreshBank").onclick=refreshSetup;$("startPlay").onclick=()=>play();$("verify").onclick=verify;$("answerForm").onsubmit=e=>{e.preventDefault();verify()};
